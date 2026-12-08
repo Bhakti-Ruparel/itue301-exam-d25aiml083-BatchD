@@ -2,9 +2,11 @@ const express = require('express');
 const { randomBytes } = require('node:crypto');
 const Parcel = require('../models/Parcel');
 const Hub = require('../models/Hub');
+const Customer = require('../models/Customer');
 const authGuard = require('../middleware/authGuard');
 const authorize = require('../middleware/authorize');
 const validateParcel = require('../middleware/validateParcel');
+const parcelEvents = require('../events/parcelEvents');
 
 const router = express.Router();
 const parcelStatusFlow = [
@@ -54,6 +56,21 @@ router.post(
       weightKg,
       serviceType,
       charge,
+    });
+
+    // Load the authenticated customer's email from the database.
+    // Never trust a client-supplied email value.
+    const customer = await Customer.findById(req.user.id).select('email');
+    const customerEmail = customer ? customer.email : 'unknown';
+
+    // Emit the event AFTER the parcel is successfully saved.
+    // The notification listener handles this asynchronously — the route does
+    // NOT await the notification, so the HTTP 201 response is returned
+    // immediately without waiting for the two-second SMS delay.
+    parcelEvents.emit('parcel-booked', {
+      trackingId: parcel.trackingId,
+      destinationCity: parcel.destinationCity,
+      customerEmail,
     });
 
     return res.status(201).json({

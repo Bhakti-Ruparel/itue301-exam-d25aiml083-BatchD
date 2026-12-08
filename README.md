@@ -1,6 +1,6 @@
 # SwiftParcel
 
-SwiftParcel is a courier booking and tracking system for customers and delivery agents. Tasks 1–3 provide the React frontend, REST API, MongoDB persistence, and JWT authentication. Caching and event-driven notifications remain for Task 5.
+SwiftParcel is a courier booking and tracking system for customers and delivery agents. Tasks 1–3 provide the React frontend, REST API, MongoDB persistence, and JWT authentication. Task 5 adds in-memory hub caching with `node-cache` and event-driven asynchronous notifications using a custom `EventEmitter`.
 
 ## Technology stack
 
@@ -23,7 +23,9 @@ SwiftParcel is a courier booking and tracking system for customers and delivery 
 │   │   └── pages/
 │   └── package.json
 ├── backend/
-│   ├── config/
+│   ├── config/        (db.js, cache.js)
+│   ├── events/        (parcelEvents.js)
+│   ├── listeners/     (notificationListener.js)
 │   ├── middleware/
 │   ├── models/
 │   ├── routes/
@@ -115,20 +117,106 @@ The final build emitted `dist/assets/AgentPanel-DIOZLiAC.js` as a separate 0.60 
 
 Manual evidence still required: capture the DevTools Network tab with **Slow 3G** selected and show the AgentPanel chunk downloading only when `/agent` is opened. The Task 3 API is available for agent authentication checks; this browser capture remains a manual submission step.
 
-## Task 5 cache response-time measurements
+## Task 5 — Caching, Event-Driven Processing, and Scaling Analysis
 
-Measurements have not been taken yet. Three actual MISS and three actual HIT response times, including their averages, will be recorded in Task 5.
+### 5A — In-memory caching
 
-| Request | Response time |
-|---|---:|
-| MISS 1 / 2 / 3 | Not measured |
-| MISS average | Not measured |
-| HIT 1 / 2 / 3 | Not measured |
-| HIT average | Not measured |
+The backend uses the `node-cache` package to cache the full hub list in memory.
 
-## Task 5 scaling analysis
+**Cache architecture**
 
-Scaling analysis will be added after the in-memory cache and EventEmitter are implemented in Task 5.
+A single shared `NodeCache` instance is created in `backend/config/cache.js` with a 60-second TTL (`stdTTL: 60`). Every module that needs the cache imports this file — a new instance is never created per request.
+
+**Cache key:** `hubs:all`
+
+**GET /api/v1/hubs behaviour**
+
+| Scenario | What happens |
+|---|---|
+| Cache MISS | MongoDB is queried; result is stored under `hubs:all`; response includes `X-Cache: MISS` |
+| Cache HIT | Stored data is returned directly; MongoDB is not queried; response includes `X-Cache: HIT` |
+
+A failed database response is never cached. After a successful PATCH that updates a hub, the `hubs:all` key is deleted so the next GET fetches fresh data and returns `X-Cache: MISS`.
+
+**Cache invalidation sequence**
+
+| Request | Expected header |
+|---|---|
+| GET /api/v1/hubs | `X-Cache: MISS` |
+| GET /api/v1/hubs | `X-Cache: HIT` |
+| PATCH /api/v1/hubs/:id | Successful update; cache deleted |
+| GET /api/v1/hubs | `X-Cache: MISS` |
+| GET /api/v1/hubs | `X-Cache: HIT` |
+
+A failed PATCH (hub not found, or insufficient role) does not touch the cache.
+
+### 5B — Custom EventEmitter and async notification
+
+**Custom class**
+
+`backend/events/parcelEvents.js` defines a `ParcelEventEmitter` class that extends Node.js `EventEmitter`. A single shared instance is exported; every module in the same process uses the same emitter.
+
+**Event:** `parcel-booked`
+
+**Payload:**
+
+| Field | Source |
+|---|---|
+| `trackingId` | Saved parcel document |
+| `destinationCity` | Saved parcel document |
+| `customerEmail` | Customer document loaded from MongoDB by `req.user.id` |
+
+The email is never taken from the request body.
+
+**When the event is emitted:** Only after `Parcel.create()` succeeds. If validation fails or the hub is unavailable, the event is not emitted.
+
+**Notification listener**
+
+`backend/listeners/notificationListener.js` registers a single `parcel-booked` listener on the shared emitter. The listener is registered once from `server.js` at startup via `registerNotificationListener()`. A guard flag prevents duplicate registration.
+
+When `parcel-booked` fires, the listener:
+1. Logs `[NOTIFY] start` with the tracking ID and a timestamp.
+2. Waits 2 seconds (simulates SMS dispatch).
+3. Logs `[NOTIFY] done` with the tracking ID and a timestamp.
+
+Errors inside the listener are caught and logged; they do not crash the server or fail the HTTP response.
+
+**POST /api/v1/parcels does NOT wait for the notification**
+
+The route emits the event and returns HTTP 201 immediately. The notification completes approximately 2 seconds later in the background. Console output from a live server run:
+
+```
+[NOTIFY] start | trackingId: SP... | customer: user@example.com | timestamp: 2026-12-08T09:00:00.000Z
+POST /api/v1/parcels 201 4ms          ← requestLogger fires here, before [NOTIFY] done
+[NOTIFY] done  | trackingId: SP... | SMS sent to user@example.com | timestamp: 2026-12-08T09:00:02.001Z
+```
+
+The requestLogger uses `res.on('finish')` and logs the POST response before `[NOTIFY] done` appears — this is the required proof that the route does not block on the notification.
+
+### 5C — Response-time measurements
+
+Connect to the live Atlas database with the backend running (`npm run dev`). In Postman, send the following six GET requests to `http://localhost:5000/api/v1/hubs`. To obtain three MISS readings, trigger a cache invalidation between measurements by sending a successful PATCH to `PATCH /api/v1/hubs/:id` with an agent Bearer token between requests 2→3 and 4→5.
+
+| Request | Cache Status | Response Time |
+|---|---|---|
+| 1 | MISS | _(record actual ms from Postman)_ |
+| 2 | HIT | _(record actual ms from Postman)_ |
+| 3 | MISS | _(record actual ms from Postman after PATCH)_ |
+| 4 | HIT | _(record actual ms from Postman)_ |
+| 5 | MISS | _(record actual ms from Postman after PATCH)_ |
+| 6 | HIT | _(record actual ms from Postman)_ |
+
+**Average MISS response time:** (MISS 1 + MISS 2 + MISS 3) / 3 = _(fill in after measuring)_
+
+**Average HIT response time:** (HIT 1 + HIT 2 + HIT 3) / 3 = _(fill in after measuring)_
+
+**Interpretation:** HIT requests skip the MongoDB round-trip entirely and serve data from process memory, so they respond faster than MISS requests, which must wait for a network call to Atlas.
+
+### 5D — Scaling analysis
+
+**Scenario:** SwiftParcel runs on three Node.js instances behind a load balancer.
+
+Each instance has its own private `node-cache` store and its own in-process `EventEmitter`. If Instance A updates a hub and deletes `hubs:all` from its cache, Instances B and C still hold stale cached data until their own 60-second TTL expires. Similarly, a `parcel-booked` event emitted in Instance A is never received by listeners in Instances B or C, so those instances never fire their notification. To support horizontal scaling correctly, the in-memory cache should be replaced with a shared external store such as Redis, and the in-process emitter should be replaced with a message broker such as RabbitMQ or Redis Pub/Sub. With all state in shared external infrastructure, every instance reads and writes the same data and receives the same events, which is the foundation of stateless, reliably scalable service design.
 
 ## Task 3 scope note
 

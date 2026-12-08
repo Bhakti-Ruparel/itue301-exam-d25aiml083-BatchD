@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const app = require('./app');
 const connectDB = require('./config/db');
+const registerNotificationListener = require('./listeners/notificationListener');
 
 async function startServer() {
   if (!process.env.JWT_SECRET) {
@@ -15,6 +16,11 @@ async function startServer() {
   }
 
   await connectDB();
+
+  // Register the parcel-booked notification listener exactly once.
+  // The listener is defined separately so that the route handler
+  // only emits the event without waiting for the two-second delay.
+  registerNotificationListener();
 
   return app.listen(port, () => {
     console.log(`SwiftParcel API listening on port ${port}.`);
