@@ -28,6 +28,7 @@ const customerSchema = new mongoose.Schema(
       type: String,
       enum: ['customer', 'agent', 'admin'],
       default: 'customer',
+      trim: true,
     },
   },
   { timestamps: true },

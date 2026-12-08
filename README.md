@@ -74,7 +74,7 @@ cd backend
 MONGO_URI=mongodb://127.0.0.1:27017/swiftparcel_task3_test npm test
 ```
 
-Schemas use the required `Customer`, `Hub`, and `Parcel` collection names. Task 3 includes the Task 4 schema validations and parcel index needed by these endpoints; Task 4 seeding and its separate evidence remain pending. No hub seed records are created yet, so add/seed hubs before booking through the frontend.
+Schemas use the required `Customer`, `Hub`, and `Parcel` collection names. Task 3 added the endpoint-required schema rules and parcel index; Task 4 adds explicit reference validation, waits for schema indexes during database startup, and supplies an idempotent Hub seed script. Run `npm run seed` after configuring the backend environment to add the sample hubs.
 
 ## API endpoints
 
@@ -113,7 +113,7 @@ Measured with `npm run build` after the API-integrated pages were in place. Befo
 
 The final build emitted `dist/assets/AgentPanel-DIOZLiAC.js` as a separate 0.60 kB chunk (0.31 kB gzip). The entry chunk is 1.39 kB larger after adding the lazy-load mechanism; the build therefore verifies code splitting but does not show a smaller entry bundle for this small panel.
 
-Manual evidence still required: capture the DevTools Network tab with **Slow 3G** selected and show the AgentPanel chunk downloading only when `/agent` is opened. The backend is not available yet, so agent authentication and this browser capture must be completed after Task 3.
+Manual evidence still required: capture the DevTools Network tab with **Slow 3G** selected and show the AgentPanel chunk downloading only when `/agent` is opened. The Task 3 API is available for agent authentication checks; this browser capture remains a manual submission step.
 
 ## Task 5 cache response-time measurements
 
@@ -132,4 +132,37 @@ Scaling analysis will be added after the in-memory cache and EventEmitter are im
 
 ## Task 3 scope note
 
-Task 3's endpoint prerequisites include the three Mongoose schemas, required validation rules, timestamps, and the `{ customerId: 1, createdAt: -1 }` parcel index. Task 4 is not started: no hub seeding or Task 4 evidence/report has been added.
+Task 3's endpoint prerequisites include the three Mongoose schemas, required validation rules, timestamps, and the `{ customerId: 1, createdAt: -1 }` parcel index. Task 4 extends those schemas and documents their database verification below. Task 5 caching and event-driven processing have not been started.
+
+## Task 4 — Schema validation, indexes, and database seeding
+
+The schemas retain the Task 3 field names and limits. Mongoose timestamps are enabled on all three models. Passwords remain hashed by the existing authentication route; the schema requires and hides the password but does not hash it.
+
+| Model / collection | Validation |
+|---|---|
+| `Customer` | Required trimmed `name`; required trimmed, lowercased, format-checked, unique `email`; required `password` excluded from normal query results; optional trimmed `phone`; `role` restricted to `customer`, `agent`, or `admin` (default `customer`). |
+| `Hub` | Required trimmed `name` and `city`; required trimmed six-digit `pincode`; `isOperational` is Boolean and defaults to `true`. |
+| `Parcel` | Required unique trimmed `trackingId`; required `customerId` and `originHubId` ObjectId references; required trimmed `destinationCity`; `weightKg` from `0.1` to `30`; `serviceType` limited to `standard` or `express` (default `standard`); non-negative `charge`; `status` limited to `booked`, `in-transit`, `out-for-delivery`, `delivered`, or `cancelled` (default `booked`). |
+
+Database connection waits for all model initialization so schema indexes are available before the API starts. The Parcel compound index is `{ customerId: 1, createdAt: -1 }` and is **not unique**. It supports the existing customer parcel query, which filters by `customerId` and sorts newest-first by `createdAt`. Verify the live database index with:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/swiftparcel" --eval 'db.Parcel.getIndexes()'
+```
+
+The seed script is [backend/seed.js](./backend/seed.js). It uses `Hub.updateOne(..., { upsert: true })` with each hub's name, city, and pincode as the match key. It does not delete or reset database records and is not run automatically at server startup.
+
+```bash
+cd backend
+npm run seed
+```
+
+The script upserts these sample records:
+
+| Hub name | City | Pincode | Operational |
+|---|---|---|---|
+| Ahmedabad Central | Ahmedabad | 380001 | Yes |
+| Vadodara Hub | Vadodara | 390001 | Yes |
+| Surat Hub | Surat | 395003 | No |
+
+Task 4 database tests were run against a temporary local MongoDB instance and a dedicated database ending in `_test`. Results: **15 tests passed, 0 failed** across the Task 3 API regression suite and Task 4 model/index/seed suite. The tests verified valid and invalid documents, duplicate email and tracking ID rejection, exact compound index keys and non-unique options, all three sample hubs, repeated seed runs, and preservation of customer/parcel records. The workspace's normal MongoDB port had no listener, so no existing application database or user records were inspected; the test database was isolated and removed after verification.

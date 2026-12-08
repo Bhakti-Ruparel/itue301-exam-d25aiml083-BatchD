@@ -30,7 +30,11 @@ describe('SwiftParcel REST API', { concurrency: false }, () => {
     }
 
     await mongoose.connection.dropDatabase();
-    await Promise.all([Customer.init(), Hub.init(), Parcel.init()]);
+    await Promise.all([
+      Customer.createIndexes(),
+      Hub.createIndexes(),
+      Parcel.createIndexes(),
+    ]);
 
     server = app.listen(0);
     await new Promise((resolve) => server.once('listening', resolve));

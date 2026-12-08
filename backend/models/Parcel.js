@@ -12,11 +12,19 @@ const parcelSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Customer',
       required: [true, 'Customer is required.'],
+      validate: {
+        validator: (value) => mongoose.isValidObjectId(value),
+        message: 'Customer ID must be a valid ObjectId.',
+      },
     },
     originHubId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hub',
       required: [true, 'Origin hub is required.'],
+      validate: {
+        validator: (value) => mongoose.isValidObjectId(value),
+        message: 'Origin hub ID must be a valid ObjectId.',
+      },
     },
     destinationCity: {
       type: String,
@@ -33,6 +41,7 @@ const parcelSchema = new mongoose.Schema(
       type: String,
       enum: ['standard', 'express'],
       default: 'standard',
+      trim: true,
     },
     charge: {
       type: Number,
@@ -43,6 +52,7 @@ const parcelSchema = new mongoose.Schema(
       type: String,
       enum: ['booked', 'in-transit', 'out-for-delivery', 'delivered', 'cancelled'],
       default: 'booked',
+      trim: true,
     },
   },
   { timestamps: true },
