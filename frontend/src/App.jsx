@@ -1,11 +1,13 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import './App.css'
 import NavBar from './components/NavBar.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
-import AgentPanel from './pages/AgentPanel.jsx'
 import BookParcelPage from './pages/BookParcelPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import MyParcelsPage from './pages/MyParcelsPage.jsx'
+
+const AgentPanel = lazy(() => import('./pages/AgentPanel.jsx'))
 
 function App() {
   return (
@@ -34,7 +36,15 @@ function App() {
             path="/agent"
             element={
               <ProtectedRoute allowedRoles={['agent']}>
-                <AgentPanel />
+                <Suspense
+                  fallback={
+                    <p className="muted" role="status">
+                      Loading agent tools...
+                    </p>
+                  }
+                >
+                  <AgentPanel />
+                </Suspense>
               </ProtectedRoute>
             }
           />
